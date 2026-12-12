@@ -5046,11 +5046,51 @@ const PSG_DISCLAIMER = "Toughened/tempered safety glass, in extremely rare cases
 function toInches(val,unit){const v=num(val);if(!v)return 0;switch(unit){case'mm':return v/25.4;case'cm':return v/2.54;case'ft':return v*12;default:return v;}}
 function toMm(val,unit){const v=num(val);if(!v)return 0;switch(unit){case'in':return v*25.4;case'cm':return v*10;case'ft':return v*304.8;default:return v;}}
 function applyScaleRoundup(dimInches,tiers){if(!tiers||!tiers.length||!dimInches)return dimInches;const dimFt=dimInches/12;const band=tiers.find(b=>dimFt>b.from&&dimFt<=b.to)||tiers[tiers.length-1];return band.value*12;}
+// ── Aluminum: one spec (type/series/finish/glass/rate) with MANY sizes ─────────────
+// it.sizes = [{w,h,pcs,wMm,hMm,sqft}]. Older single-size aluminum lines (inputW/inputH/pieces) are read as one size.
+function alumSizes(it){
+  if(Array.isArray(it.sizes))return it.sizes;
+  if(it.inputW||it.inputH||num(it.pieces))return [{w:it.inputW||"",h:it.inputH||"",pcs:it.pieces||"",wMm:num(it.sizeW),hMm:num(it.sizeH),sqft:num(it.sqft)}];
+  return [];
+}
+function alumSizeAmount(it,s){ const p=num(s.pcs); return it.rateBasis==="pc"?p*num(it.unitPrice):num(s.sqft)*p*num(it.unitPrice); }
+function alumCalc(it){
+  const unit=it.unit||"mm";
+  (it.sizes||[]).forEach(s=>{
+    s.wMm=Math.round(toMm(num(s.w),unit)*10)/10; s.hMm=Math.round(toMm(num(s.h),unit)*10)/10;
+    s.sqft=(s.wMm&&s.hMm)?Math.round((s.wMm*s.hMm/92903.04)*100)/100:0;
+  });
+  it.pieces=(it.sizes||[]).reduce((a,s)=>a+num(s.pcs),0);
+  it.totalSqft=Math.round((it.sizes||[]).reduce((a,s)=>a+num(s.sqft)*num(s.pcs),0)*100)/100;
+}
+function alumRefresh(i,it){
+  (it.sizes||[]).forEach((s,si)=>{
+    const a=document.getElementById("qi_ssq_"+i+"_"+si); if(a)a.textContent=s.sqft||"";
+    const b=document.getElementById("qi_sam_"+i+"_"+si); if(b)b.textContent=PKR(alumSizeAmount(it,s));
+  });
+  const sm=document.getElementById("qi_alsum_"+i); if(sm)sm.innerHTML=`<b>${num(it.pieces)}</b> pcs · <b>${it.totalSqft||0}</b> sqft total`;
+  const le=document.getElementById("qi_line_"+i); if(le)le.value=PKR(quoteItemAmount(it));
+  const t=document.getElementById("qi_total"); if(t)t.textContent=PKR(quoteTotal(window.__quoteItems));
+}
+function quoteAlSizeEdit(i,si,field,val){
+  const it=window.__quoteItems&&window.__quoteItems[i]; if(!it||!it.sizes||!it.sizes[si])return;
+  it.sizes[si][field]=val; alumCalc(it); alumRefresh(i,it);
+}
+function quoteAlAddSize(i){
+  const it=window.__quoteItems&&window.__quoteItems[i]; if(!it)return;
+  if(!Array.isArray(it.sizes))it.sizes=alumSizes(it).map(x=>Object.assign({},x));
+  it.sizes.push({w:"",h:"",pcs:"",wMm:0,hMm:0,sqft:0}); quoteRenderItems();
+  const el=document.getElementById("qi_sw_"+i+"_"+(it.sizes.length-1)); if(el)el.focus();
+}
+function quoteAlDelSize(i,si){
+  const it=window.__quoteItems&&window.__quoteItems[i]; if(!it||!it.sizes||it.sizes.length<=1)return;
+  it.sizes.splice(si,1); alumCalc(it); quoteRenderItems();
+}
 function quoteItemAmount(it){
   if(!it)return 0;
   const type=it.type||"Glass";
   if(type==="Service"||type==="Hardware")return num(it.pieces)*num(it.unitPrice);
-  if(type==="Aluminum"&&it.rateBasis==="pc")return num(it.pieces)*num(it.unitPrice); // per-piece pricing
+  if(type==="Aluminum")return alumSizes(it).reduce((s,x)=>s+alumSizeAmount(it,x),0);
   return num(it.sqft)*num(it.pieces)*num(it.unitPrice);
 }
 function quoteTotal(items){ return (items||[]).reduce((s,it)=>s+quoteItemAmount(it),0); }
@@ -5262,6 +5302,16 @@ function quoteItemRowHtml(i,it){
   } else if(type==='Aluminum'){
     const unit=it.unit||'mm';
     const basis=it.rateBasis==='pc'?'pc':'sqft';
+    if(!Array.isArray(it.sizes)){ it.sizes=alumSizes(it).map(x=>Object.assign({},x)); if(!it.sizes.length)it.sizes=[{w:"",h:"",pcs:"",wMm:0,hMm:0,sqft:0}]; alumCalc(it); }
+    const sizeRows=it.sizes.map((s,si)=>`<tr>
+        <td style="padding:3px 6px;color:var(--muted)">${si+1}</td>
+        <td style="padding:3px 4px"><input type="number" step="any" id="qi_sw_${i}_${si}" value="${esc(s.w||'')}" oninput="quoteAlSizeEdit(${i},${si},'w',this.value)" style="width:100px"></td>
+        <td style="padding:3px 4px"><input type="number" step="any" id="qi_sh_${i}_${si}" value="${esc(s.h||'')}" oninput="quoteAlSizeEdit(${i},${si},'h',this.value)" style="width:100px"></td>
+        <td style="padding:3px 4px"><input type="number" step="1" id="qi_sp_${i}_${si}" value="${esc(s.pcs||'')}" oninput="quoteAlSizeEdit(${i},${si},'pcs',this.value)" style="width:70px"></td>
+        <td style="padding:3px 6px" id="qi_ssq_${i}_${si}">${s.sqft||''}</td>
+        <td style="padding:3px 6px;text-align:right" id="qi_sam_${i}_${si}">${PKR(alumSizeAmount(it,s))}</td>
+        <td style="padding:3px 2px">${it.sizes.length>1?`<button type="button" onclick="quoteAlDelSize(${i},${si})" title="Remove size" style="background:none;border:none;color:var(--danger);cursor:pointer;font-size:15px">×</button>`:''}</td>
+      </tr>`).join('');
     const sizeInfo=(it.sizeW&&it.sizeH)?`Size: <b>${it.sizeW}×${it.sizeH} mm</b> (${mmToInchFrac(it.sizeW)}"×${mmToInchFrac(it.sizeH)}") · <b>${it.sqft||0} sqft</b> each`:'Enter dimensions above';
     // Suggestions only (typed values are always accepted) so nothing is locked to a hard-coded list
     const dl=(id,arr)=>`<datalist id="${id}">${arr.map(v=>`<option value="${esc(v)}">`).join('')}</datalist>`;
@@ -5278,19 +5328,22 @@ function quoteItemRowHtml(i,it){
         ${dl('dl_alu_finish',['Powder Coated White','Powder Coated Black','Powder Coated Brown','Anodized Silver','Anodized Bronze','Wood Finish','Mill Finish'])}</div>
       <div class="field"><label>Glass spec</label>
         <input id="qi_gspec_${i}" placeholder="e.g. 6mm CF Tempered" value="${esc(it.glassSpec||'')}" oninput="quoteItemEdit(${i},'glassSpec',this.value)"></div>
-      <div class="field"><label>Unit</label>
+      <div class="field"><label>Unit (for all sizes below)</label>
         <select id="qi_unit_${i}" onchange="quoteItemEdit(${i},'unit',this.value);quoteRenderItems()">
           ${['mm','in','cm','ft'].map(u=>`<option${unit===u?' selected':''}>${u}</option>`).join('')}
         </select></div>
-      <div class="field"><label>Width (${unit})</label>
-        <input id="qi_inputW_${i}" type="number" step="any" value="${esc(it.inputW||'')}" oninput="quoteItemEdit(${i},'inputW',this.value)"></div>
-      <div class="field"><label>Height (${unit})</label>
-        <input id="qi_inputH_${i}" type="number" step="any" value="${esc(it.inputH||'')}" oninput="quoteItemEdit(${i},'inputH',this.value)"></div>
-      <div class="field full"><div class="help" id="qi_sized_${i}">${sizeInfo}</div></div>
-      <div class="field"><label>Sqft each (auto)</label>
-        <input id="qi_sqft_${i}" readonly class="calc" value="${esc(it.sqft||'')}"></div>
-      <div class="field"><label>Pieces</label>
-        <input id="qi_pieces_${i}" type="number" step="1" value="${esc(it.pieces||'')}" oninput="quoteItemEdit(${i},'pieces',this.value)"></div>
+      <div class="field"></div>
+      <div class="field full" style="overflow-x:auto"><label>Sizes — same specs, add as many sizes as you need</label>
+        <table style="width:100%;border-collapse:collapse;font-size:12px">
+          <thead><tr style="background:var(--panel);font-weight:600">
+            <th style="padding:4px 6px;text-align:left">#</th><th style="padding:4px 6px;text-align:left">Width (${unit})</th><th style="padding:4px 6px;text-align:left">Height (${unit})</th><th style="padding:4px 6px;text-align:left">Pcs</th><th style="padding:4px 6px;text-align:left">Sqft each</th><th style="padding:4px 6px;text-align:right">Amount</th><th></th>
+          </tr></thead>
+          <tbody>${sizeRows}</tbody>
+        </table>
+        <div style="display:flex;align-items:center;gap:12px;margin-top:6px">
+          <button type="button" onclick="quoteAlAddSize(${i})" style="padding:4px 12px;background:var(--accent);color:#fff;border:none;border-radius:6px;font-size:12px;cursor:pointer">+ Add size</button>
+          <span class="help" id="qi_alsum_${i}"><b>${num(it.pieces)}</b> pcs · <b>${it.totalSqft||0}</b> sqft total</span>
+        </div></div>
       <div class="field"><label>Rate basis</label>
         <select id="qi_basis_${i}" onchange="quoteItemEdit(${i},'rateBasis',this.value)">
           <option value="sqft"${basis==='sqft'?' selected':''}>Per sqft</option>
@@ -5370,19 +5423,13 @@ function quoteItemEdit(i,field,val){
       }
     }
   } else if(type==="Aluminum"){
-    // Actual size (no scale round-up): sqft = W x H in sqft, per piece
-    if(["inputW","inputH","unit"].includes(field)){
-      const unit=it.unit||"mm";
-      const wMm=toMm(num(it.inputW),unit), hMm=toMm(num(it.inputH),unit);
-      it.sizeW=Math.round(wMm*10)/10; it.sizeH=Math.round(hMm*10)/10;
-      it.sqft=(wMm&&hMm)?Math.round((wMm*hMm/92903.04)*100)/100:"";
-      const sq=document.getElementById("qi_sqft_"+i); if(sq)sq.value=it.sqft;
-      const sd=document.getElementById("qi_sized_"+i);
-      if(sd) sd.innerHTML=(wMm&&hMm)?`Size: <b>${it.sizeW}×${it.sizeH} mm</b> (${mmToInchFrac(it.sizeW)}"×${mmToInchFrac(it.sizeH)}") · <b>${it.sqft} sqft</b> each`:"Enter dimensions above";
-    }
+    // Actual size (no scale round-up). Sizes live in it.sizes; a unit change re-reads every size.
+    if(!Array.isArray(it.sizes)) it.sizes=alumSizes(it).map(x=>Object.assign({},x));
+    alumCalc(it);
     if(field==="rateBasis") quoteRenderItems(); // relabel the rate field
     it.workcenters={al:true};
     it.desc=[it.windowType,it.series&&("Series "+it.series),it.finish,it.glassSpec].filter(Boolean).join(" | ");
+    alumRefresh(i,it);
   } else if(type==="Service"){
     if(field==="service") it.desc=val;
   } else {
@@ -5397,7 +5444,7 @@ function quoteAddItem(type){
   const defScaleId=defScale?defScale.id:"";
   const item=type==="Glass"?{type:"Glass",product:"",productId:"",config:"",configId:"",thickness:"",color:"",unit:"mm",inputW:"",inputH:"",sizeW:"",sizeH:"",scaledW:"",scaledH:"",sqft:"",pieces:"",unitPrice:"",desc:"",workcenters:{},materials:[{type:"Glass",thickness:"",color:"",size:"",stock:"",balance:"",po:false}],scaleId:defScaleId}:
     type==="Service"?{type:"Service",service:"",pieces:"",unitPrice:"",desc:""}:
-    type==="Aluminum"?{type:"Aluminum",windowType:"",series:"",finish:"",glassSpec:"",unit:"mm",inputW:"",inputH:"",sizeW:"",sizeH:"",sqft:"",pieces:"",rateBasis:"sqft",unitPrice:"",desc:"",workcenters:{al:true}}:
+    type==="Aluminum"?{type:"Aluminum",windowType:"",series:"",finish:"",glassSpec:"",unit:"mm",sizes:[{w:"",h:"",pcs:"",wMm:0,hMm:0,sqft:0}],pieces:0,totalSqft:0,rateBasis:"sqft",unitPrice:"",desc:"",workcenters:{al:true}}:
     {type:"Hardware",hardware:"",hwDesc:"",pieces:"",unitPrice:"",desc:""};
   window.__quoteItems.push(item); quoteRenderItems();
 }
@@ -6085,7 +6132,14 @@ function quoteSalutation(q){
 function quoteLetterheadHtml(q){
   const c=findClientOrAccount(q.clientId)||{};
   const items=q.items||[];
-  const rows=items.map((it,idx)=>{
+  // Aluminum lines print one row per size (same specs, different W x H x qty)
+  const lineItems=[];
+  items.forEach(it=>{
+    if(it.type==="Aluminum"&&Array.isArray(it.sizes)&&it.sizes.length){
+      it.sizes.filter(s=>num(s.w)||num(s.h)||num(s.pcs)).forEach(s=>lineItems.push(Object.assign({},it,{sizeW:s.wMm,sizeH:s.hMm,sqft:s.sqft,pieces:num(s.pcs),_alAmt:alumSizeAmount(it,s)})));
+    } else lineItems.push(it);
+  });
+  const rows=lineItems.map((it,idx)=>{
     const wf=mmToInchFrac(it.sizeW), hf=mmToInchFrac(it.sizeH);
     const mmTxt=(num(it.sizeW)&&num(it.sizeH))?(num(it.sizeW)+" x "+num(it.sizeH)):"";
     const inchTxt=(wf||hf)?(wf+" x "+hf):"";
@@ -6098,7 +6152,7 @@ function quoteLetterheadHtml(q){
     <td class="num">${esc(it.sqft||"")}</td>
     <td class="num">${num(it.pieces)} Pcs</td>
     <td class="num">${PKR(it.unitPrice)}${(it.type==="Aluminum"&&it.rateBasis==="pc")?'<br><span style="color:#777;font-size:10px">per piece</span>':''}</td>
-    <td class="num">${PKR(quoteItemAmount(it))}</td>
+    <td class="num">${PKR(it._alAmt!=null?it._alAmt:quoteItemAmount(it))}</td>
   </tr>`;}).join("");
   const totalQty=quoteSumQty(items), glassQty=quoteSumByType(items,"Glass"), hwQty=quoteSumByType(items,"Hardware"), alQty=quoteSumByType(items,"Aluminum");
   const subTotal=quoteTotal(items);
