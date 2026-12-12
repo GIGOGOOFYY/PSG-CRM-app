@@ -623,7 +623,6 @@ const SIDEBAR_NAV = [
   { id:"_req",        icon:"message-circle", label:"My Requests",     route:"dashboard" },
 
   { section:"CRM", items:[
-    { id:"_crmAccts", icon:"briefcase", label:"Companies",  route:"accounts"  },
     { id:"_crmCts",   icon:"users",     label:"Contacts",   route:"contacts"  },
     { id:"_crmPipe",  icon:"activity",  label:"Pipeline",   route:"pipeline"  },
     { id:"_crmProj",  icon:"folder",    label:"Projects",   route:"projects"  },
@@ -2880,7 +2879,7 @@ function runUniversalSearch(q){
 }
 function usOpen(type,id){
   closeModal();
-  if(type==='account'){ go('accounts'); setTimeout(()=>viewAccount(id),60); }
+  if(type==='account'){ go('contacts'); setTimeout(()=>viewAccount(id),60); }
   else if(type==='contact'){ go('contacts'); const c=(state.contacts||[]).find(x=>x.id===id); searchTerm=(c&&c.name)||''; renderRoute(); }
   else if(type==='deal'){ go('pipeline'); setTimeout(()=>editPipelineDeal(id),60); }
   else if(type==='quote'){ viewQuote(id); }
@@ -3722,7 +3721,7 @@ function edit_account(id){
   const a=state.accounts.find(x=>x.id===id);if(!a)return;
   openModal('Edit Company',acctForm(a),async()=>{
     const u=readAcct();if(!u.name){toast('Company name required');return false;}
-    Object.assign(a,u);await upsert('accounts',a);closeModal();toast('Updated');go('accounts');
+    Object.assign(a,u);await upsert('accounts',a);closeModal();toast('Updated');go('contacts');
   });
 }
 function del_account(id){
@@ -3804,7 +3803,7 @@ function viewAccount(id){
   openInfoModal(esc(a.name)+' — Customer 360',
     `<div class="client-header" style="margin-bottom:16px">
       <div class="ch-body">
-        <div class="ch-name">${esc(a.name)}</div>
+        <div class="ch-name">${esc(a.name)} <button class="btn ghost sm" style="margin-left:8px;vertical-align:middle" onclick="closeModal();edit_account('${esc(a.id)}')">Edit company details</button></div>
         <div class="ch-meta"><b>Industry:</b> ${esc(a.industry||'—')} &nbsp;•&nbsp; <b>Type:</b> ${esc(a.accountType||'—')} &nbsp;•&nbsp; <b>City:</b> ${esc(a.city||'—')}${a.assignedTo?` &nbsp;•&nbsp; <b>Rep:</b> ${esc(a.assignedTo)}`:''}</div>
         <div class="ch-stats">${actCount}</div>
       </div>
@@ -3867,7 +3866,7 @@ function renderContacts(v){
     return `<tr>
       <td class="mono">${esc(c.id)}</td>
       <td><b>${esc(c.name)}</b>${c.designation?`<br><small class="help">${esc(c.designation)}</small>`:''}</td>
-      <td>${aName?`<a href="#" onclick="go('accounts');return false">${esc(aName)}</a>`:''}</td>
+      <td>${aName?`<a href="#" onclick="viewAccount('${esc(c.accountId)}');return false">${esc(aName)}</a>`:''}</td>
       <td>${esc(c.phone||'')}${(()=>{const _d=findDupContact(c,c.id);const _a=_d&&state.accounts.find(a=>a.id===_d.accountId);return _d?` <span class="pill red sm" title="Same phone as ${_d.name}${_a?' @ '+_a.name:''}">DUP</span>`:''})()}</td>
       <td>${esc(c.email||'')}</td>
       <td style="text-align:center">${c.whatsappVerified?'<span class="pill green">WA</span>':''}</td>
@@ -3875,26 +3874,40 @@ function renderContacts(v){
         <button class="btn ghost sm" onclick="edit_contact('${esc(c.id)}')">Edit</button>
         <button class="btn ghost sm red" onclick="del_contact('${esc(c.id)}')">Del</button>
       </div></td></tr>`;
-  }).join(''):`<tr><td colspan="7"><div class="empty">No contacts yet — add a contact from "Add Contact" or via a Company's View.</div></td></tr>`;
+  }).join(''):`<tr><td colspan="7"><div class="empty">No contacts yet — click "Add Contact" to create the first one.</div></td></tr>`;
   v.innerHTML=pagehead('Contacts',rows.length+' contact'+(rows.length===1?'':'s'),'Add Contact','addContact()',true)+
     `<div class="card tablewrap"><table style="min-width:720px"><thead><tr><th>ID</th><th>Name</th><th>Company</th><th>Phone</th><th>Email</th><th style="text-align:center">WA</th><th></th></tr></thead><tbody>${body}</tbody></table></div>`;
 }
 function ctForm(c){c=c||{};
-  const acctOpts='<option value="">— No Company —</option>'+state.accounts.slice().sort((a,b)=>a.name.localeCompare(b.name)).map(a=>`<option value="${esc(a.id)}" ${a.id===(c.accountId||'')?'selected':''}>${esc(a.name)}</option>`).join('');
+  const _curCo=(state.accounts.find(a=>a.id===c.accountId)||{}).name||'';
+  const coList='<datalist id="dl_companies">'+state.accounts.slice().sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''))).map(a=>`<option value="${esc(a.name)}">`).join('')+'</datalist>';
   return `<div class="formgrid">
-    <div class="field"><label>Company</label><select id="fc_accountId">${acctOpts}</select></div>
+    <div class="field"><label>Company</label><input id="fc_company" list="dl_companies" autocomplete="off" placeholder="Type company name" value="${esc(_curCo)}">${coList}</div>
     <div class="field"><label>Full Name *</label><input id="fc_name" value="${esc(c.name||'')}"></div>
     <div class="field"><label>Phone</label><input id="fc_phone" value="${esc(c.phone||'')}"></div>
     <div class="field"><label>Email</label><input id="fc_email" value="${esc(c.email||'')}"></div>
     <div class="field"><label>Designation / Role</label><input id="fc_designation" value="${esc(c.designation||'')}"></div>
-    <div class="field"><label>WhatsApp Verified?</label><select id="fc_wa"><option value="false" ${!c.waVerified?'selected':''}>No</option><option value="true" ${c.waVerified?'selected':''}>Yes</option></select></div>
+    <div class="field"><label>WhatsApp Verified?</label><select id="fc_wa"><option value="false" ${!c.whatsappVerified?'selected':''}>No</option><option value="true" ${c.whatsappVerified?'selected':''}>Yes</option></select></div>
     <div class="field"><label>City</label><input id="fc_city" value="${esc(c.city||'')}"></div>
     <div class="field"><label>Area</label><input id="fc_area" value="${esc(c.area||'')}"></div>
     <div class="field full"><label>Notes</label><textarea id="fc_notes">${esc(c.notes||'')}</textarea></div>
   </div>`;
 }
 function readCt(){const g=id=>document.getElementById('fc_'+id)?.value||'';
-  return{name:g('name').trim(),accountId:g('accountId'),phone:g('phone').trim(),email:g('email').trim(),designation:g('designation').trim(),whatsappVerified:g('wa')==='true',city:g('city').trim(),area:g('area').trim(),notes:g('notes')};}
+  return{name:g('name').trim(),company:g('company').trim(),phone:g('phone').trim(),email:g('email').trim(),designation:g('designation').trim(),whatsappVerified:g('wa')==='true',city:g('city').trim(),area:g('area').trim(),notes:g('notes')};}
+/* Company is typed as free text on the contact form. Behind the scenes it is matched
+   (case/space-insensitive) to an existing company record, or a new one is created, so
+   quotes, deals, projects and the Customer 360 keep working off the same accountId. */
+async function resolveCompanyByName(name,city,area){
+  const clean=String(name||'').replace(/\s+/g,' ').trim();
+  if(!clean) return '';
+  const key=clean.toLowerCase();
+  const hit=state.accounts.find(a=>String(a.name||'').replace(/\s+/g,' ').trim().toLowerCase()===key);
+  if(hit) return hit.id;
+  const a={id:nextId('A'),name:clean,industry:'',accountType:'Prospect',city:city||'',area:area||'',ntn:'',gst:'',notes:'',active:true};
+  state.accounts.push(a); await upsert('accounts',a);
+  return a.id;
+}
 /* ── Phase 4-C: contact dedup ── */
 function findDupContact(candidate, excludeId){
   const pd=phoneDigits(candidate.phone);
@@ -3909,6 +3922,7 @@ function addContact(){ let _dupOK=false;
     const c=readCt();if(!c.name){toast('Name required');return false;}
     const _dup=findDupContact(c);
     if(_dup&&!_dupOK){_dupOK=true;const _acct=state.accounts.find(a=>a.id===_dup.accountId);toast('⚠ Phone already used by '+esc(_dup.name)+(_acct?' @ '+esc(_acct.name):'')+' — click Save again to add anyway');return false;}
+    c.accountId=await resolveCompanyByName(c.company,c.city,c.area);delete c.company;
     c.id=nextId('CT');
     state.contacts.push(c);await upsert('contacts',c);closeModal();toast('Contact added');go('contacts');
   });
@@ -3917,6 +3931,7 @@ function edit_contact(id){
   const c=state.contacts.find(x=>x.id===id);if(!c)return;
   openModal('Edit Contact',ctForm(c),async()=>{
     const u=readCt();if(!u.name){toast('Name required');return false;}
+    u.accountId=await resolveCompanyByName(u.company,u.city,u.area);delete u.company;
     Object.assign(c,u);await upsert('contacts',c);closeModal();toast('Updated');go('contacts');
   });
 }
