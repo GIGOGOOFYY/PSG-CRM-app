@@ -5363,13 +5363,13 @@ function fillCompanyQuote(){ const id=document.getElementById("qf_clientId").val
    ══════════════════════════════════════════════════════════════════ */
 // Sheet sizes now loaded live from inventory_glass (filtered by material thickness+type)
 // CUT_STOCK_SHEETS removed — see openCutOptimizer() for the async inventory fetch
-const CUT_GAP=3; // 3mm blade kerf
+let CUT_GAP=3; // blade kerf in mm; overwritten from the "Blade Kerf" input on each run (0 is valid)
 
 // Guillotine node: a free rectangle on a sheet that can be split
 function cutGuillotinePack(sheetW,sheetH,pieces,gap){
   // pieces = [{w,h,id,label},...] already sorted largest-area-first
   // Returns {placed:[{x,y,w,h,id,label,rotated},...], freeNodes, wasteArea}
-  gap=gap||CUT_GAP;
+  gap=(gap==null||isNaN(gap))?CUT_GAP:gap;
   // Kerf is only lost BETWEEN pieces, never at the outer sheet edge. Every piece is
   // tested as (size + gap), so give the first free rectangle one extra gap of room;
   // otherwise a piece exactly as wide/tall as the sheet (e.g. 3660 on a 3660 sheet) never fits.
@@ -5679,6 +5679,8 @@ async function openCutOptimizer() {
 
 function runCutOptimizer() {
   const groups = window.__cutGroups||{};
+  const kerfRaw = parseFloat((document.getElementById('cut_kerf')||{}).value);
+  CUT_GAP = (isNaN(kerfRaw)||kerfRaw<0) ? 3 : kerfRaw; // 0 is a valid kerf
   let out='', grandSheets=0, grandUsed=0, grandTotal=0;
   for (const [mat,grpItems] of Object.entries(groups)) {
     const sk = mat.replace(/\W/g,'_');
@@ -5737,8 +5739,11 @@ function runCutOptimizer() {
       combined = {sheets:cs, totalSheets:cSheets, totalUsed:cUsed, totalArea:cArea, avgWaste:cWaste};
     }
     let bestLabel=null, bestWaste=Infinity;
-    perSize.forEach((r,i)=>{ if(r.avgWaste<bestWaste){bestWaste=r.avgWaste;bestLabel='ps_'+i;} });
-    if (combined && combined.avgWaste<bestWaste) { bestWaste=combined.avgWaste; bestLabel='combined'; }
+    perSize.forEach((r,i)=>{ if(r.totalSheets>0 && r.avgWaste<bestWaste){bestWaste=r.avgWaste;bestLabel='ps_'+i;} });
+    if (combined && combined.totalSheets>0 && combined.avgWaste<bestWaste) { bestWaste=combined.avgWaste; bestLabel='combined'; }
+    // Summary counts only the recommended (best) option, not every alternative size added together
+    { const bo = bestLabel==='combined' ? combined : (bestLabel ? perSize[parseInt(bestLabel.slice(3))] : null);
+      if (bo) { grandSheets+=bo.totalSheets; grandUsed+=bo.totalUsed; grandTotal+=bo.totalArea; } }
     out += `<div style="margin:16px 0;border-top:2px solid var(--accent);padding-top:12px">
       <h4 style="color:var(--accent);margin:0 0 8px">📦 ${esc(mat)}</h4>`;
     perSize.forEach((r,i) => {
@@ -5768,12 +5773,12 @@ function runCutOptimizer() {
         <div style="display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:6px">
           <b>${esc(r.stock.label)}</b>
           ${isBest?'<span style="background:var(--green);color:#fff;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:700">★ BEST</span>':''}
-          <span style="font-size:12px">${r.totalSheets} sheet${r.totalSheets!==1?'s':''} · waste <b style="color:${wc}">${r.avgWaste}%</b></span>
-          ${stockBadge} ${reserveBtn}
+          ${r.totalSheets>0
+            ? `<span style="font-size:12px">${r.totalSheets} sheet${r.totalSheets!==1?'s':''} · waste <b style="color:${wc}">${r.avgWaste}%</b></span>${stockBadge} ${reserveBtn}`
+            : `<span style="font-size:12px;color:var(--danger);font-weight:600">✗ Pieces do not fit this sheet size</span>${r.stock.available!==null?` <span style="font-size:12px">Available: <b>${r.stock.available}</b></span>`:''}`}
         </div>`;
       collapseSheets(r.sheets).forEach((sh,si) => { if(sh.placed&&sh.placed.length) out+=cutSheetSvg(sh,si,Math.min(560,window.innerWidth-120)); });
       out += `</div>`;
-      grandSheets+=r.totalSheets; grandUsed+=r.totalUsed; grandTotal+=r.totalArea;
     });
     if (combined) {
       const isBest = bestLabel==='combined';
