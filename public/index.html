@@ -5050,6 +5050,7 @@ function quoteItemAmount(it){
   if(!it)return 0;
   const type=it.type||"Glass";
   if(type==="Service"||type==="Hardware")return num(it.pieces)*num(it.unitPrice);
+  if(type==="Aluminum"&&it.rateBasis==="pc")return num(it.pieces)*num(it.unitPrice); // per-piece pricing
   return num(it.sqft)*num(it.pieces)*num(it.unitPrice);
 }
 function quoteTotal(items){ return (items||[]).reduce((s,it)=>s+quoteItemAmount(it),0); }
@@ -5169,7 +5170,7 @@ function quoteItemRowHtml(i,it){
   const scales=(state.scales||[]).filter(s=>s.active!==false);
   const configs=(state.configurations||[]).filter(c=>c.active!==false).sort((a,b)=>(a.sortOrder||0)-(b.sortOrder||0));
   const prods=(state.products||[]).filter(p=>p.active!==false);
-  const typeLabel=`<span style="display:inline-block;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:600;background:${type==='Glass'?'var(--accent)':type==='Service'?'#16a34a':'#d97706'};color:#fff">${type}</span>`;
+  const typeLabel=`<span style="display:inline-block;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:600;background:${type==='Glass'?'var(--accent)':type==='Service'?'#16a34a':type==='Aluminum'?'#0e7490':'#d97706'};color:#fff">${type}</span>`;
   let fields='';
   if(type==='Glass'){
     const unit=it.unit||'mm';
@@ -5258,6 +5259,45 @@ function quoteItemRowHtml(i,it){
         <input id="qi_pieces_${i}" type="number" step="1" value="${esc(it.pieces||'')}" oninput="quoteItemEdit(${i},'pieces',this.value)"></div>
       <div class="field"><label>Rate (PKR/sqft)</label>
         <input id="qi_price_${i}" type="number" step="any" value="${esc(it.unitPrice||'')}" oninput="quoteItemEdit(${i},'unitPrice',this.value)"></div>`;
+  } else if(type==='Aluminum'){
+    const unit=it.unit||'mm';
+    const basis=it.rateBasis==='pc'?'pc':'sqft';
+    const sizeInfo=(it.sizeW&&it.sizeH)?`Size: <b>${it.sizeW}×${it.sizeH} mm</b> (${mmToInchFrac(it.sizeW)}"×${mmToInchFrac(it.sizeH)}") · <b>${it.sqft||0} sqft</b> each`:'Enter dimensions above';
+    // Suggestions only (typed values are always accepted) so nothing is locked to a hard-coded list
+    const dl=(id,arr)=>`<datalist id="${id}">${arr.map(v=>`<option value="${esc(v)}">`).join('')}</datalist>`;
+    fields=`
+      <div class="field full"><label>Workcenter</label>
+        <div style="display:flex;gap:6px;padding:4px 0"><span style="background:var(--accent);color:#fff;border:1.5px solid var(--accent);border-radius:6px;padding:5px 12px;font-size:12px;font-weight:700">AL</span><span class="help" style="align-self:center">Aluminum</span></div></div>
+      <div class="field"><label>Item type</label>
+        <input list="dl_alu_type" id="qi_wtype_${i}" placeholder="e.g. Sliding Window" value="${esc(it.windowType||'')}" oninput="quoteItemEdit(${i},'windowType',this.value)">
+        ${dl('dl_alu_type',['Sliding Window','Casement Window','Fixed Window','Top-Hung Window','Sliding Door','Swing Door','Folding Door','Curtain Wall','Partition','Railing'])}</div>
+      <div class="field"><label>Series / System</label>
+        <input id="qi_series_${i}" placeholder="e.g. 2.5 inch / 3 inch" value="${esc(it.series||'')}" oninput="quoteItemEdit(${i},'series',this.value)"></div>
+      <div class="field"><label>Profile colour / finish</label>
+        <input list="dl_alu_finish" id="qi_finish_${i}" placeholder="e.g. Powder Coated White" value="${esc(it.finish||'')}" oninput="quoteItemEdit(${i},'finish',this.value)">
+        ${dl('dl_alu_finish',['Powder Coated White','Powder Coated Black','Powder Coated Brown','Anodized Silver','Anodized Bronze','Wood Finish','Mill Finish'])}</div>
+      <div class="field"><label>Glass spec</label>
+        <input id="qi_gspec_${i}" placeholder="e.g. 6mm CF Tempered" value="${esc(it.glassSpec||'')}" oninput="quoteItemEdit(${i},'glassSpec',this.value)"></div>
+      <div class="field"><label>Unit</label>
+        <select id="qi_unit_${i}" onchange="quoteItemEdit(${i},'unit',this.value);quoteRenderItems()">
+          ${['mm','in','cm','ft'].map(u=>`<option${unit===u?' selected':''}>${u}</option>`).join('')}
+        </select></div>
+      <div class="field"><label>Width (${unit})</label>
+        <input id="qi_inputW_${i}" type="number" step="any" value="${esc(it.inputW||'')}" oninput="quoteItemEdit(${i},'inputW',this.value)"></div>
+      <div class="field"><label>Height (${unit})</label>
+        <input id="qi_inputH_${i}" type="number" step="any" value="${esc(it.inputH||'')}" oninput="quoteItemEdit(${i},'inputH',this.value)"></div>
+      <div class="field full"><div class="help" id="qi_sized_${i}">${sizeInfo}</div></div>
+      <div class="field"><label>Sqft each (auto)</label>
+        <input id="qi_sqft_${i}" readonly class="calc" value="${esc(it.sqft||'')}"></div>
+      <div class="field"><label>Pieces</label>
+        <input id="qi_pieces_${i}" type="number" step="1" value="${esc(it.pieces||'')}" oninput="quoteItemEdit(${i},'pieces',this.value)"></div>
+      <div class="field"><label>Rate basis</label>
+        <select id="qi_basis_${i}" onchange="quoteItemEdit(${i},'rateBasis',this.value)">
+          <option value="sqft"${basis==='sqft'?' selected':''}>Per sqft</option>
+          <option value="pc"${basis==='pc'?' selected':''}>Per piece</option>
+        </select></div>
+      <div class="field"><label>Rate (PKR/${basis==='pc'?'piece':'sqft'})</label>
+        <input id="qi_price_${i}" type="number" step="any" value="${esc(it.unitPrice||'')}" oninput="quoteItemEdit(${i},'unitPrice',this.value)"></div>`;
   } else if(type==='Service'){
     const SVCS=['Cartage','Packing','Installation','Cradle'];
     fields=`
@@ -5299,7 +5339,7 @@ function quoteRenderItems(){
 function quoteItemEdit(i,field,val){
   if(!window.__quoteItems||!window.__quoteItems[i])return;
   const it=window.__quoteItems[i];
-  const strFields=["desc","code","type","product","service","hardware","unit","configId","productId","scaleId","config","thickness","color","hwDesc"];
+  const strFields=["desc","code","type","product","service","hardware","unit","configId","productId","scaleId","config","thickness","color","hwDesc","windowType","series","finish","glassSpec","rateBasis"];
   it[field]=strFields.includes(field)?val:num(val);
   const type=it.type||"Glass";
   if(type==="Glass"){
@@ -5329,6 +5369,20 @@ function quoteItemEdit(i,field,val){
         if(sd) sd.innerHTML=`Scaled: <b>${it.scaledW}×${it.scaledH} mm</b> (${Math.round(scaledWin*100)/100}"×${Math.round(scaledHin*100)/100}")`;
       }
     }
+  } else if(type==="Aluminum"){
+    // Actual size (no scale round-up): sqft = W x H in sqft, per piece
+    if(["inputW","inputH","unit"].includes(field)){
+      const unit=it.unit||"mm";
+      const wMm=toMm(num(it.inputW),unit), hMm=toMm(num(it.inputH),unit);
+      it.sizeW=Math.round(wMm*10)/10; it.sizeH=Math.round(hMm*10)/10;
+      it.sqft=(wMm&&hMm)?Math.round((wMm*hMm/92903.04)*100)/100:"";
+      const sq=document.getElementById("qi_sqft_"+i); if(sq)sq.value=it.sqft;
+      const sd=document.getElementById("qi_sized_"+i);
+      if(sd) sd.innerHTML=(wMm&&hMm)?`Size: <b>${it.sizeW}×${it.sizeH} mm</b> (${mmToInchFrac(it.sizeW)}"×${mmToInchFrac(it.sizeH)}") · <b>${it.sqft} sqft</b> each`:"Enter dimensions above";
+    }
+    if(field==="rateBasis") quoteRenderItems(); // relabel the rate field
+    it.workcenters={al:true};
+    it.desc=[it.windowType,it.series&&("Series "+it.series),it.finish,it.glassSpec].filter(Boolean).join(" | ");
   } else if(type==="Service"){
     if(field==="service") it.desc=val;
   } else {
@@ -5343,6 +5397,7 @@ function quoteAddItem(type){
   const defScaleId=defScale?defScale.id:"";
   const item=type==="Glass"?{type:"Glass",product:"",productId:"",config:"",configId:"",thickness:"",color:"",unit:"mm",inputW:"",inputH:"",sizeW:"",sizeH:"",scaledW:"",scaledH:"",sqft:"",pieces:"",unitPrice:"",desc:"",workcenters:{},materials:[{type:"Glass",thickness:"",color:"",size:"",stock:"",balance:"",po:false}],scaleId:defScaleId}:
     type==="Service"?{type:"Service",service:"",pieces:"",unitPrice:"",desc:""}:
+    type==="Aluminum"?{type:"Aluminum",windowType:"",series:"",finish:"",glassSpec:"",unit:"mm",inputW:"",inputH:"",sizeW:"",sizeH:"",sqft:"",pieces:"",rateBasis:"sqft",unitPrice:"",desc:"",workcenters:{al:true}}:
     {type:"Hardware",hardware:"",hwDesc:"",pieces:"",unitPrice:"",desc:""};
   window.__quoteItems.push(item); quoteRenderItems();
 }
@@ -5867,7 +5922,7 @@ function quoteForm(q){ q=q||{};
     </div>
     <h4 style="margin:14px 0 4px">Line items</h4>
     <div id="qi_rows"></div>
-    <div style="display:flex;gap:8px;align-items:center;margin:8px 0;flex-wrap:wrap"><button class="btn sm ghost" onclick="quoteAddItem('Glass')">＋ Glass</button><button class="btn sm ghost" onclick="quoteAddItem('Service')">＋ Service</button><button class="btn sm ghost" onclick="quoteAddItem('Hardware')">＋ Hardware</button><button class="btn sm" style="background:#1565c0;color:#fff" onclick="openCutOptimizer()">🔲 Cut Optimizer</button><div class="help">Total: <b id="qi_total">${PKR(quoteTotal(window.__quoteItems))}</b></div></div>
+    <div style="display:flex;gap:8px;align-items:center;margin:8px 0;flex-wrap:wrap"><button class="btn sm ghost" onclick="quoteAddItem('Glass')">＋ Glass</button><button class="btn sm ghost" onclick="quoteAddItem('Aluminum')">＋ Aluminum</button><button class="btn sm ghost" onclick="quoteAddItem('Service')">＋ Service</button><button class="btn sm ghost" onclick="quoteAddItem('Hardware')">＋ Hardware</button><button class="btn sm" style="background:#1565c0;color:#fff" onclick="openCutOptimizer()">🔲 Cut Optimizer</button><div class="help">Total: <b id="qi_total">${PKR(quoteTotal(window.__quoteItems))}</b></div></div>
     <div class="field full"><label>Notes / Terms</label><textarea id="qf_notes">${esc(q.notes||"")}</textarea></div>
     <div class="field full"><label>Attach PDF (optional — if the quotation was prepared outside the CRM)</label>
       <input id="qi_pdf" type="file" accept="application/pdf" onchange="quoteAttachFile(this)">
@@ -6042,10 +6097,10 @@ function quoteLetterheadHtml(q){
     <td class="num">${sizeHtml}</td>
     <td class="num">${esc(it.sqft||"")}</td>
     <td class="num">${num(it.pieces)} Pcs</td>
-    <td class="num">${PKR(it.unitPrice)}</td>
+    <td class="num">${PKR(it.unitPrice)}${(it.type==="Aluminum"&&it.rateBasis==="pc")?'<br><span style="color:#777;font-size:10px">per piece</span>':''}</td>
     <td class="num">${PKR(quoteItemAmount(it))}</td>
   </tr>`;}).join("");
-  const totalQty=quoteSumQty(items), glassQty=quoteSumByType(items,"Glass"), hwQty=quoteSumByType(items,"Hardware");
+  const totalQty=quoteSumQty(items), glassQty=quoteSumByType(items,"Glass"), hwQty=quoteSumByType(items,"Hardware"), alQty=quoteSumByType(items,"Aluminum");
   const subTotal=quoteTotal(items);
   const custLabel=`${esc(c.id||"")} - ${esc(q.company||c.company||"")} - ${esc(q.contact||c.contact||"")}`;
   const attentionName=[quoteHonorific(q),(q.contact||c.contact||"")].filter(Boolean).join(" ");
@@ -6073,6 +6128,7 @@ function quoteLetterheadHtml(q){
           <tr><td style="text-align:right;padding:2px 4px"><b>Sum of Quantity</b></td><td class="num" style="width:120px">${totalQty} Pcs</td></tr>
           <tr><td style="text-align:right;padding:2px 4px"><b>Sum Of Glass</b></td><td class="num">${glassQty} Pcs</td></tr>
           <tr><td style="text-align:right;padding:2px 4px"><b>Sum Of Hardware</b></td><td class="num">${hwQty} Pcs</td></tr>
+          ${alQty?`<tr><td style="text-align:right;padding:2px 4px"><b>Sum Of Aluminum</b></td><td class="num">${alQty} Pcs</td></tr>`:""}
           <tr><td style="text-align:right;padding:2px 4px"><b>Sub Total</b></td><td class="num">${PKR(subTotal)}</td></tr>
           <tr><td style="text-align:right;padding:2px 4px"><b>Net Amount</b></td><td class="num"><b>${PKR(subTotal)}</b></td></tr>
         </table>
