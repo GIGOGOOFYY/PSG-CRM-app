@@ -5370,7 +5370,10 @@ function cutGuillotinePack(sheetW,sheetH,pieces,gap){
   // pieces = [{w,h,id,label},...] already sorted largest-area-first
   // Returns {placed:[{x,y,w,h,id,label,rotated},...], freeNodes, wasteArea}
   gap=gap||CUT_GAP;
-  let nodes=[{x:0,y:0,w:sheetW,h:sheetH}];
+  // Kerf is only lost BETWEEN pieces, never at the outer sheet edge. Every piece is
+  // tested as (size + gap), so give the first free rectangle one extra gap of room;
+  // otherwise a piece exactly as wide/tall as the sheet (e.g. 3660 on a 3660 sheet) never fits.
+  let nodes=[{x:0,y:0,w:sheetW+gap,h:sheetH+gap}];
   const placed=[];
   for(const pc of pieces){
     let bestIdx=-1,bestNode=null,bestRot=false,bestScore=Infinity;
