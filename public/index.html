@@ -4299,23 +4299,31 @@ async function pushObliquesToProduction(so, quote){
     baseOrderNo=String(data);
   }catch(e){ toast('Failed to get next order number: '+e.message); return false; }
 
-  const glassItems=quote?(quote.items||[]).filter(it=>(it.type||"Glass")==="Glass"&&num(it.pieces)>0):[];
+  // One production order per oblique (= one size row of a glass line), not per line item —
+  // a configuration quoted with several sizes is several physically different obliques.
+  const glassLines=quote?(quote.items||[]).filter(it=>(it.type||"Glass")==="Glass"):[];
+  const obliques=[];
+  glassLines.forEach(it=>{
+    glassSizes(it).filter(s=>num(s.pcs)>0&&(num(s.scaledW)||num(s.w))&&(num(s.scaledH)||num(s.h))).forEach(s=>{
+      obliques.push({workcenters:it.workcenters||{}, desc:it.desc, h:num(s.scaledH)||0, w:num(s.scaledW)||0, qty:num(s.pcs)});
+    });
+  });
   let created=0;
-  if(glassItems.length){
-    for(let idx=0; idx<glassItems.length; idx++){
-      const it=glassItems[idx];
-      const wcs=it.workcenters||{};
-      const qty=num(it.pieces);
-      const orderNo=glassItems.length>1?(baseOrderNo+"/"+(idx+1)):baseOrderNo;
+  if(obliques.length){
+    for(let idx=0; idx<obliques.length; idx++){
+      const ob=obliques[idx];
+      const wcs=ob.workcenters;
+      const qty=ob.qty;
+      const orderNo=obliques.length>1?(baseOrderNo+"/"+(idx+1)):baseOrderNo;
       const prodOrder={
         order_number:orderNo, parent_order:baseOrderNo,
-        height_mm:num(it.scaledH)||num(it.sizeH)||0, width_mm:num(it.scaledW)||num(it.sizeW)||0,
+        height_mm:ob.h, width_mm:ob.w,
         order_type:"Architectural", client_name:so.company||"",
         ct:(wcs.ct?1:0)*qty, gr:(wcs.gr?1:0)*qty, pe:(wcs.pe?1:0)*qty, bv:(wcs.bv?1:0)*qty,
         hl:(wcs.hl?1:0)*qty, pr:(wcs.pr?1:0)*qty, tg:(wcs.tg?1:0)*qty, bg:(wcs.bg?1:0)*qty,
         lg:(wcs.lg?1:0)*qty, fr:(wcs.fr?1:0)*qty, dg:(wcs.dg?1:0)*qty, qc:qty, order_qty:qty,
         order_date:so.soDate||today(), delivery_date:so.expectedDelivery, status:"Active",
-        notes:it.desc||("SO "+so.id+" item "+(idx+1)), crm_so_id:so.id
+        notes:ob.desc||("SO "+so.id+" oblique "+(idx+1)), crm_so_id:so.id
       };
       try{ const {error}=await sb.from("orders").insert(prodOrder); if(error) throw error; created++; }
       catch(e){ console.warn("Production order failed:",e.message); }
@@ -5094,11 +5102,65 @@ function quoteAlDelSize(i,si){
   const it=window.__quoteItems&&window.__quoteItems[i]; if(!it||!it.sizes||it.sizes.length<=1)return;
   it.sizes.splice(si,1); alumCalc(it); quoteRenderItems();
 }
+// ── Glass: one configuration (workcenters + glass/PVB/spacer layers) with MANY sizes ──
+// it.sizes = [{w,h,pcs,scaledW,scaledH,sqft}]. Legacy single-size glass lines (inputW/inputH/pieces
+// directly on the item) are read as one size, same pattern as Aluminum.
+function glassSizes(it){
+  if(Array.isArray(it.sizes))return it.sizes;
+  if(it.inputW||it.inputH||num(it.pieces))return [{w:it.inputW||"",h:it.inputH||"",pcs:it.pieces||"",scaledW:num(it.scaledW),scaledH:num(it.scaledH),sqft:num(it.sqft)}];
+  return [];
+}
+function glassSizeAmount(it,s){ return num(s.sqft)*num(s.pcs)*num(it.unitPrice); }
+function glassCalc(it){
+  const unit=it.unit||"mm";
+  const scale=(state.scales||[]).find(s=>s.id===it.scaleId);
+  const tiers=scale?(scale.tiers||[]):[];
+  (it.sizes||[]).forEach(s=>{
+    const wIn=toInches(num(s.w),unit), hIn=toInches(num(s.h),unit);
+    if(wIn&&hIn){
+      const scaledWin=applyScaleRoundup(wIn,tiers), scaledHin=applyScaleRoundup(hIn,tiers);
+      s.scaledW=Math.round(scaledWin*25.4*10)/10; s.scaledH=Math.round(scaledHin*25.4*10)/10;
+      s.sqft=Math.round((s.scaledW*s.scaledH/92903.04)*100)/100;
+    } else { s.scaledW=0; s.scaledH=0; s.sqft=0; }
+  });
+  it.pieces=(it.sizes||[]).reduce((a,s)=>a+num(s.pcs),0);
+  it.totalSqft=Math.round((it.sizes||[]).reduce((a,s)=>a+num(s.sqft)*num(s.pcs),0)*100)/100;
+}
+function glassRefresh(i,it){
+  (it.sizes||[]).forEach((s,si)=>{
+    const sd=document.getElementById("qi_gssz_"+i+"_"+si);
+    if(sd){
+      const win=s.scaledW?Math.round((s.scaledW/25.4)*100)/100:'';
+      const hin=s.scaledH?Math.round((s.scaledH/25.4)*100)/100:'';
+      sd.innerHTML=(s.scaledW&&s.scaledH)?`<b>${s.scaledW}×${s.scaledH}</b> mm (${win}"×${hin}")`:'—';
+    }
+    const sq=document.getElementById("qi_gssq_"+i+"_"+si); if(sq)sq.textContent=s.sqft||"";
+    const am=document.getElementById("qi_gsam_"+i+"_"+si); if(am)am.textContent=PKR(glassSizeAmount(it,s));
+  });
+  const sm=document.getElementById("qi_glsum_"+i); if(sm)sm.innerHTML=`<b>${num(it.pieces)}</b> pcs · <b>${it.totalSqft||0}</b> sqft total`;
+  const le=document.getElementById("qi_line_"+i); if(le)le.value=PKR(quoteItemAmount(it));
+  const t=document.getElementById("qi_total"); if(t)t.textContent=PKR(quoteTotal(window.__quoteItems));
+}
+function quoteGlSizeEdit(i,si,field,val){
+  const it=window.__quoteItems&&window.__quoteItems[i]; if(!it||!it.sizes||!it.sizes[si])return;
+  it.sizes[si][field]=val; glassCalc(it); glassRefresh(i,it);
+}
+function quoteGlAddSize(i){
+  const it=window.__quoteItems&&window.__quoteItems[i]; if(!it)return;
+  if(!Array.isArray(it.sizes))it.sizes=glassSizes(it).map(x=>Object.assign({},x));
+  it.sizes.push({w:"",h:"",pcs:"",scaledW:0,scaledH:0,sqft:0}); quoteRenderItems();
+  const el=document.getElementById("qi_gsw_"+i+"_"+(it.sizes.length-1)); if(el)el.focus();
+}
+function quoteGlDelSize(i,si){
+  const it=window.__quoteItems&&window.__quoteItems[i]; if(!it||!it.sizes||it.sizes.length<=1)return;
+  it.sizes.splice(si,1); glassCalc(it); quoteRenderItems();
+}
 function quoteItemAmount(it){
   if(!it)return 0;
   const type=it.type||"Glass";
   if(type==="Service"||type==="Hardware")return num(it.pieces)*num(it.unitPrice);
   if(type==="Aluminum")return alumSizes(it).reduce((s,x)=>s+alumSizeAmount(it,x),0);
+  if(type==="Glass")return glassSizes(it).reduce((s,x)=>s+glassSizeAmount(it,x),0);
   return num(it.sqft)*num(it.pieces)*num(it.unitPrice);
 }
 function quoteTotal(items){ return (items||[]).reduce((s,it)=>s+quoteItemAmount(it),0); }
@@ -5223,11 +5285,20 @@ function quoteItemRowHtml(i,it){
   if(type==='Glass'){
     const unit=it.unit||'mm';
     const scId=it.scaleId||(scales[0]?scales[0].id:'');
-    const scaledWmm=it.scaledW?Math.round(it.scaledW*10)/10:'';
-    const scaledHmm=it.scaledH?Math.round(it.scaledH*10)/10:'';
-    const scaledWin=it.scaledW?Math.round((it.scaledW/25.4)*100)/100:'';
-    const scaledHin=it.scaledH?Math.round((it.scaledH/25.4)*100)/100:'';
-    const sizeInfo=scaledWmm?`Scaled: <b>${scaledWmm}×${scaledHmm} mm</b> (${scaledWin}"×${scaledHin}")`:'Enter dimensions above';
+    if(!Array.isArray(it.sizes)){ it.sizes=glassSizes(it).map(x=>Object.assign({},x)); if(!it.sizes.length)it.sizes=[{w:"",h:"",pcs:"",scaledW:0,scaledH:0,sqft:0}]; glassCalc(it); }
+    const sizeRows=it.sizes.map((s,si)=>{
+      const win=s.scaledW?Math.round((s.scaledW/25.4)*100)/100:'';
+      const hin=s.scaledH?Math.round((s.scaledH/25.4)*100)/100:'';
+      return `<tr>
+        <td style="padding:3px 6px;color:var(--muted)">${si+1}</td>
+        <td style="padding:3px 4px"><input type="number" step="any" id="qi_gsw_${i}_${si}" value="${esc(s.w||'')}" oninput="quoteGlSizeEdit(${i},${si},'w',this.value)" style="width:90px"></td>
+        <td style="padding:3px 4px"><input type="number" step="any" id="qi_gsh_${i}_${si}" value="${esc(s.h||'')}" oninput="quoteGlSizeEdit(${i},${si},'h',this.value)" style="width:90px"></td>
+        <td style="padding:3px 6px" id="qi_gssz_${i}_${si}">${(s.scaledW&&s.scaledH)?`<b>${s.scaledW}×${s.scaledH}</b> mm (${win}"×${hin}")`:'—'}</td>
+        <td style="padding:3px 4px"><input type="number" step="1" id="qi_gsp_${i}_${si}" value="${esc(s.pcs||'')}" oninput="quoteGlSizeEdit(${i},${si},'pcs',this.value)" style="width:70px"></td>
+        <td style="padding:3px 6px" id="qi_gssq_${i}_${si}">${s.sqft||''}</td>
+        <td style="padding:3px 6px;text-align:right" id="qi_gsam_${i}_${si}">${PKR(glassSizeAmount(it,s))}</td>
+        <td style="padding:3px 2px">${it.sizes.length>1?`<button type="button" onclick="quoteGlDelSize(${i},${si})" title="Remove size" style="background:none;border:none;color:var(--danger);cursor:pointer;font-size:15px">×</button>`:''}</td>
+      </tr>`;}).join('');
         const wcs_arr=['ct','gr','pe','bv','hl','pr','tg','bg','lg','fr','dg'];
     const wcsDat=it.workcenters||{};
     it.materials=it.materials||[{type:'Glass',thickness:'',color:'',size:'',stock:'',balance:'',po:false}];
@@ -5288,23 +5359,25 @@ function quoteItemRowHtml(i,it){
         </table>
         <button type="button" onclick="quoteAddMaterial(${i})" style="margin-top:6px;padding:4px 12px;background:var(--accent);color:#fff;border:none;border-radius:6px;font-size:12px;cursor:pointer">+ Add Glass Layer</button>
       </div>
-      <div class="field"><label>Unit</label>
-        <select id="qi_unit_${i}" onchange="quoteItemEdit(${i},'unit',this.value)">
+      <div class="field"><label>Unit (for all sizes below)</label>
+        <select id="qi_unit_${i}" onchange="quoteItemEdit(${i},'unit',this.value);quoteRenderItems()">
           ${['mm','in','cm','ft'].map(u=>`<option${unit===u?' selected':''}>${u}</option>`).join('')}
         </select></div>
-      <div class="field"><label>Width (${unit})</label>
-        <input id="qi_inputW_${i}" type="number" step="any" value="${esc(it.inputW||'')}" oninput="quoteItemEdit(${i},'inputW',this.value)"></div>
-      <div class="field"><label>Height (${unit})</label>
-        <input id="qi_inputH_${i}" type="number" step="any" value="${esc(it.inputH||'')}" oninput="quoteItemEdit(${i},'inputH',this.value)"></div>
-      <div class="field"><label>Scale</label>
-        <select id="qi_scale_${i}" onchange="quoteItemEdit(${i},'scaleId',this.value)">
+      <div class="field"><label>Scale (for all sizes below)</label>
+        <select id="qi_scale_${i}" onchange="quoteItemEdit(${i},'scaleId',this.value);quoteRenderItems()">
           ${scales.map(s=>`<option value="${esc(s.id)}"${scId===s.id?' selected':''}>${esc(s.name)}</option>`).join('')}
         </select></div>
-      <div class="field full"><div class="help" id="qi_sized_${i}">${sizeInfo}</div></div>
-      <div class="field"><label>Sqft (auto)</label>
-        <input id="qi_sqft_${i}" readonly class="calc" value="${esc(it.sqft||'')}"></div>
-      <div class="field"><label>Pieces</label>
-        <input id="qi_pieces_${i}" type="number" step="1" value="${esc(it.pieces||'')}" oninput="quoteItemEdit(${i},'pieces',this.value)"></div>
+      <div class="field full" style="overflow-x:auto"><label>Sizes — same configuration, add as many sizes as you need</label>
+        <table style="width:100%;border-collapse:collapse;font-size:12px">
+          <thead><tr style="background:var(--panel);font-weight:600">
+            <th style="padding:4px 6px;text-align:left">#</th><th style="padding:4px 6px;text-align:left">Width (${unit})</th><th style="padding:4px 6px;text-align:left">Height (${unit})</th><th style="padding:4px 6px;text-align:left">Scaled</th><th style="padding:4px 6px;text-align:left">Pcs</th><th style="padding:4px 6px;text-align:left">Sqft each</th><th style="padding:4px 6px;text-align:right">Amount</th><th></th>
+          </tr></thead>
+          <tbody>${sizeRows}</tbody>
+        </table>
+        <div style="display:flex;align-items:center;gap:12px;margin-top:6px">
+          <button type="button" onclick="quoteGlAddSize(${i})" style="padding:4px 12px;background:var(--accent);color:#fff;border:none;border-radius:6px;font-size:12px;cursor:pointer">+ Add size</button>
+          <span class="help" id="qi_glsum_${i}"><b>${num(it.pieces)}</b> pcs · <b>${it.totalSqft||0}</b> sqft total</span>
+        </div></div>
       <div class="field"><label>Rate (PKR/sqft)</label>
         <input id="qi_price_${i}" type="number" step="any" value="${esc(it.unitPrice||'')}" oninput="quoteItemEdit(${i},'unitPrice',this.value)"></div>`;
   } else if(type==='Aluminum'){
@@ -5410,25 +5483,10 @@ function quoteItemEdit(i,field,val){
     if(field==="configId"){ const c=(state.configurations||[]).find(x=>x.id===val); if(c){it.config=c.name;it.workcenters=c.workcenters||{};} }
     // Auto-description
     it.desc=[it.product,it.thickness,it.color].filter(Boolean).join(" ");
-    // Recalc dimensions + sqft when any size/scale/unit field changes
-    if(["inputW","inputH","unit","scaleId"].includes(field)){
-      const unit=it.unit||"mm";
-      const wIn=toInches(num(it.inputW),unit);
-      const hIn=toInches(num(it.inputH),unit);
-      if(wIn&&hIn){
-        const scale=(state.scales||[]).find(s=>s.id===it.scaleId);
-        const tiers=scale?(scale.tiers||[]):[];
-        const scaledWin=applyScaleRoundup(wIn,tiers);
-        const scaledHin=applyScaleRoundup(hIn,tiers);
-        it.scaledW=Math.round(scaledWin*25.4*10)/10;
-        it.scaledH=Math.round(scaledHin*25.4*10)/10;
-        it.sizeW=Math.round(toMm(num(it.inputW),unit)*10)/10;
-        it.sizeH=Math.round(toMm(num(it.inputH),unit)*10)/10;
-        it.sqft=Math.round((it.scaledW*it.scaledH/92903.04)*100)/100;
-        const sq=document.getElementById("qi_sqft_"+i); if(sq)sq.value=it.sqft;
-        const sd=document.getElementById("qi_sized_"+i);
-        if(sd) sd.innerHTML=`Scaled: <b>${it.scaledW}×${it.scaledH} mm</b> (${Math.round(scaledWin*100)/100}"×${Math.round(scaledHin*100)/100}")`;
-      }
+    // Unit/Scale apply to every size row; sizes themselves are edited via quoteGlSizeEdit.
+    if(["unit","scaleId"].includes(field)){
+      if(!Array.isArray(it.sizes)) it.sizes=glassSizes(it).map(x=>Object.assign({},x));
+      glassCalc(it); glassRefresh(i,it);
     }
   } else if(type==="Aluminum"){
     // Actual size (no scale round-up). Sizes live in it.sizes; a unit change re-reads every size.
@@ -5450,7 +5508,7 @@ function quoteAddItem(type){
   type=type||"Glass"; window.__quoteItems=window.__quoteItems||[];
   const defScale=(state.scales||[]).find(s=>s.active!==false);
   const defScaleId=defScale?defScale.id:"";
-  const item=type==="Glass"?{type:"Glass",product:"",productId:"",config:"",configId:"",thickness:"",color:"",unit:"mm",inputW:"",inputH:"",sizeW:"",sizeH:"",scaledW:"",scaledH:"",sqft:"",pieces:"",unitPrice:"",desc:"",workcenters:{},materials:[{type:"Glass",thickness:"",color:"",size:"",stock:"",balance:"",po:false}],scaleId:defScaleId}:
+  const item=type==="Glass"?{type:"Glass",product:"",productId:"",config:"",configId:"",thickness:"",color:"",unit:"mm",sizes:[{w:"",h:"",pcs:"",scaledW:0,scaledH:0,sqft:0}],pieces:0,totalSqft:0,unitPrice:"",desc:"",workcenters:{},materials:[{type:"Glass",thickness:"",color:"",size:"",stock:"",balance:"",po:false}],scaleId:defScaleId}:
     type==="Service"?{type:"Service",service:"",pieces:"",unitPrice:"",desc:""}:
     type==="Aluminum"?{type:"Aluminum",windowType:"",series:"",finish:"",glassSpec:"",unit:"mm",sizes:[{w:"",h:"",pcs:"",wMm:0,hMm:0,sqft:0}],pieces:0,totalSqft:0,rateBasis:"sqft",unitPrice:"",desc:"",workcenters:{al:true}}:
     {type:"Hardware",hardware:"",hwDesc:"",pieces:"",unitPrice:"",desc:""};
@@ -5666,20 +5724,24 @@ function cutOptimizeMulti(items, stockSheets) {
 }
 
 async function openCutOptimizer() {
-  const items = (window.__quoteItems||[]).filter(it =>
-    (it.type||'Glass')==='Glass' && num(it.scaledW)>0 && num(it.scaledH)>0 && num(it.pieces)>0
-  );
-  if (!items.length) { toast('Add glass items with dimensions and quantities first'); return; }
+  const glassItems = (window.__quoteItems||[]).filter(it => (it.type||'Glass')==='Glass');
+  // One oblique per SIZE row, not per line item — a configuration with several sizes is several
+  // obliques. Numbered 1,2,3… continuously across every glass item/size, in quote order.
   const groups = {};
-  items.forEach((it,idx) => {
+  let obliqueNo = 0;
+  glassItems.forEach(it => {
     const mats = (it.materials||[]).filter(m=>m.type==='Glass');
     const key = mats.length ? (mats[0].thickness||'?')+'mm '+(mats[0].color||'?') : 'Ungrouped';
-    if (!groups[key]) groups[key]=[];
-    groups[key].push({
-      w:Math.round(num(it.scaledW)), h:Math.round(num(it.scaledH)),
-      qty:Math.round(num(it.pieces)), label:'#'+(idx+1), id:String(idx+1)
+    glassSizes(it).filter(s=>num(s.scaledW)>0&&num(s.scaledH)>0&&num(s.pcs)>0).forEach(s => {
+      obliqueNo++;
+      if (!groups[key]) groups[key]=[];
+      groups[key].push({
+        w:Math.round(num(s.scaledW)), h:Math.round(num(s.scaledH)),
+        qty:Math.round(num(s.pcs)), label:'#'+obliqueNo, id:String(obliqueNo)
+      });
     });
   });
+  if (!obliqueNo) { toast('Add glass items with dimensions and quantities first'); return; }
   window.__cutGroups = groups;
   window.__cutInventory = {};
   let sections = '';
@@ -6140,11 +6202,13 @@ function quoteSalutation(q){
 function quoteLetterheadHtml(q){
   const c=findClientOrAccount(q.clientId)||{};
   const items=q.items||[];
-  // Aluminum lines print one row per size (same specs, different W x H x qty)
+  // Aluminum and Glass lines print one row per size (same spec/configuration, different W x H x qty)
   const lineItems=[];
   items.forEach(it=>{
     if(it.type==="Aluminum"&&Array.isArray(it.sizes)&&it.sizes.length){
       it.sizes.filter(s=>num(s.w)||num(s.h)||num(s.pcs)).forEach(s=>lineItems.push(Object.assign({},it,{sizeW:s.wMm,sizeH:s.hMm,sqft:s.sqft,pieces:num(s.pcs),_alAmt:alumSizeAmount(it,s)})));
+    } else if((it.type||"Glass")==="Glass"&&Array.isArray(it.sizes)&&it.sizes.length){
+      it.sizes.filter(s=>num(s.w)||num(s.h)||num(s.pcs)).forEach(s=>lineItems.push(Object.assign({},it,{sizeW:s.scaledW,sizeH:s.scaledH,sqft:s.sqft,pieces:num(s.pcs),_alAmt:glassSizeAmount(it,s)})));
     } else lineItems.push(it);
   });
   const rows=lineItems.map((it,idx)=>{
